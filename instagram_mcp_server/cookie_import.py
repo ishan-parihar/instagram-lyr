@@ -660,7 +660,7 @@ def choose_browser_interactive() -> str | None:
     if not installed:
         print("\n⚠ No supported browsers detected on this system.")
         print("The following browsers are supported:")
-        for bid, prof in BROWSER_REGISTRY.items():
+        for _bid, prof in BROWSER_REGISTRY.items():
             print(f"  - {prof.name} ({prof.engine})")
         return None
 
@@ -787,22 +787,6 @@ def _find_process_unix(pattern: str) -> int | None:
         return None
 
 
-def find_any_browser_with_cdp() -> tuple[str, int] | None:
-    """Find ANY Chromium-based browser running with CDP enabled.
-
-    Scans all Chromium-based browsers in registry priority order.
-
-    Returns:
-        (browser_id, pid) tuple, or None
-    """
-    for browser_id, profile in BROWSER_REGISTRY.items():
-        if profile.engine != "chromium":
-            continue
-        pid = find_browser_with_cdp(browser_id)
-        if pid is not None:
-            return (browser_id, pid)
-    return None
-
 
 # ─── Manual cookie import guide ────────────────────────────────────────────
 def manual_cookie_import_guide() -> None:
@@ -867,7 +851,7 @@ def load_cookies_from_file(cookie_file: Path) -> dict[str, str] | None:
                     cookies[name] = cookie.get("value", "")
             return cookies if cookies else None
         return None
-    except (json.JSONDecodeError, IOError) as e:
+    except (OSError, json.JSONDecodeError) as e:
         logger.debug("Failed to load cookies: %s", e)
         return None
 
@@ -885,7 +869,7 @@ def get_saved_browser_preference(cookie_file: Path) -> str | None:
             data = json.load(f)
         if isinstance(data, dict):
             return data.get("imported_from")
-    except (json.JSONDecodeError, IOError):
+    except (OSError, json.JSONDecodeError):
         pass
     return None
 

@@ -1,8 +1,7 @@
 """Instagram MCP Server main CLI application entry point."""
 
-import json
-
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -30,6 +29,7 @@ from instagram_mcp_server.session_state import (
     source_state_path,
 )
 from instagram_mcp_server.setup import run_profile_creation
+from instagram_mcp_server.tool_registry import TOOLS
 
 logger = logging.getLogger(__name__)
 
@@ -125,11 +125,6 @@ def get_version() -> str:
             return data["project"]["version"]
     except Exception:
         return "unknown"
-
-
-# ── Tool registry ──────────────────────────────────────────────────────────
-
-from instagram_mcp_server.tool_registry import TOOLS
 
 
 # ── AXI §8: Content-first home view ───────────────────────────────────────
@@ -248,7 +243,7 @@ def install_session_hook_and_exit() -> None:
     claude_settings = home_dir / ".claude" / "settings.json"
     try:
         if claude_settings.exists():
-            with open(claude_settings, "r") as f:
+            with open(claude_settings) as f:
                 settings = json.load(f)
 
             # Add SessionStart hook
@@ -277,7 +272,7 @@ def install_session_hook_and_exit() -> None:
     codex_hooks = home_dir / ".codex" / "hooks.json"
     try:
         if codex_hooks.exists():
-            with open(codex_hooks, "r") as f:
+            with open(codex_hooks) as f:
                 hooks = json.load(f)
 
             # Add SessionStart hook
@@ -574,92 +569,6 @@ async def _check_session_api() -> bool:
         return False
 
 
-def run_tool_direct(tool_name: str, args: list[str], use_json: bool = False) -> None:
-    """Execute a tool directly from CLI without MCP protocol."""
-    import asyncio
-    from instagram_mcp_server.server import create_mcp_server
-
-    # Parse --key value pairs into a dict
-    kwargs = {}
-    positional = []
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        if arg.startswith("--"):
-            key = arg[2:]
-            if i + 1 < len(args) and not args[i + 1].startswith("--"):
-                kwargs[key] = args[i + 1]
-                i += 2
-            else:
-                kwargs[key] = "true"
-                i += 1
-        else:
-            positional.append(arg)
-            i += 1
-
-    # Get tool object
-    mcp = create_mcp_server()
-    tools = asyncio.run(mcp.list_tools())
-    tool = next((t for t in tools if t.name == tool_name), None)
-    if not tool:
-        valid = sorted(t.name for t in tools)
-        axi_error(f"Unknown tool: '{tool_name}'", f"Valid tools: {', '.join(valid)}")
-
-    # Map positional args to required params
-    schema = tool.parameters or {}
-    props = schema.get("properties", {})
-    required = schema.get("required", [])
-    required_params = [p for p in required if p in props]
-
-    for idx, val in enumerate(positional):
-        if idx < len(required_params):
-            kwargs[required_params[idx]] = val
-        else:
-            axi_error(
-                f"Unexpected positional arg: '{val}'",
-                f"Tool `{tool_name}` expects: {', '.join(required_params)}",
-            )
-
-    # Type coercion from schema
-    for key, val in list(kwargs.items()):
-        if key in props:
-            prop = props[key]
-            prop_type = prop.get("type", "string")
-            try:
-                if prop_type == "integer":
-                    kwargs[key] = int(val)
-                elif prop_type == "number":
-                    kwargs[key] = float(val)
-                elif prop_type == "boolean":
-                    kwargs[key] = val.lower() in ("true", "1", "yes")
-            except (ValueError, TypeError):
-                axi_error(
-                    f"Invalid value for `{key}`: '{val}' (expected {prop_type})",
-                    f"Tool `{tool_name}` parameter `{key}` expects type {prop_type}",
-                )
-
-    # Call the tool
-    try:
-        result = asyncio.run(tool.fn(**kwargs))
-    except SystemExit:
-        raise
-    except TypeError:
-        # Catch missing required args (e.g. "missing 1 required positional argument")
-        axi_error(
-            f"Tool `{tool_name}` missing required argument",
-            f"Run `instagram-lyr --tool-info {tool_name}` to see required parameters",
-        )
-    except Exception as e:
-        axi_error(f"Tool `{tool_name}` failed: {e}")
-
-    # Output
-    if use_json:
-        print(json.dumps(result, indent=2))
-    else:
-        # AXI §1: TOON is default
-        toon_print_dict(result)
-
-
 # ── Help output ────────────────────────────────────────────────────────────
 
 
@@ -682,6 +591,7 @@ def show_help() -> None:
     print("  instagram-lyr --json            Render tool results as JSON (default is TOON)")
     print("  instagram-lyr update --check    Check for a package update")
     print("  instagram-lyr update           Update through the owning package manager")
+    print("  instagram-lyr --donate          Support development 💜")
     print("  instagram-lyr --help             Show this help message")
     print()
     print("Session Integration:")
@@ -711,14 +621,24 @@ def exit_gracefully(exit_code: int = 0) -> None:
 # ── Main entry point ───────────────────────────────────────────────────────
 
 
+def donate_and_exit() -> None:
+    """Print donation links and exit."""
+    print("Star the repo  : https://github.com/ishan-parihar/instagram-lyr")
+    print("GitHub Sponsors: https://github.com/sponsors/ishan-parihar")
+    print("Razorpay (UPI) : https://rzp.io/rzp/ishan-parihar")
+    sys.exit(0)
+
+
 def main() -> None:
     """Main application entry point."""
+    raw_args = sys.argv[1:]
     if raw_args and raw_args[0] in {"update", "upgrade"}:
         from instagram_mcp_server.updater import run_update
 
         raise SystemExit(
             run_update(raw_args[1:], application="instagram-lyr", package="instagram-lyr")
         )
+
     config = get_config()
 
     configure_logging(
@@ -728,12 +648,13 @@ def main() -> None:
 
     # Parse sys.argv directly for AXI-compliant flag handling
     # (We use config.server for flags that need config, but raw args for AXI)
-    raw_args = sys.argv[1:]
-
     # AXI §6: No interactive prompts — validate all flags before proceeding
     if "--help" in raw_args or "-h" in raw_args:
         show_help()
         sys.exit(0)
+
+    if "--donate" in raw_args:
+        donate_and_exit()
 
     if "--list-tools" in raw_args:
         list_tools_and_exit()
