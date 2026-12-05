@@ -1,3 +1,8 @@
+---
+verified: "37d7ce6549444562b5a12cd7b5dd9aefb3c2e87b"
+covers: "instagram_mcp_server/**"
+---
+
 # Comment-Based DM Automation Guide
 
 ## Overview
